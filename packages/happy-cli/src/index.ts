@@ -104,17 +104,26 @@ import { extractNoSandboxFlag } from './utils/sandboxFlags'
       
       // Parse startedBy argument
       let startedBy: 'daemon' | 'terminal' | undefined = undefined;
+      let resumeSessionId: string | undefined = undefined;
       const codexArgs = extractNoSandboxFlag(args.slice(1));
       for (let i = 0; i < codexArgs.args.length; i++) {
         if (codexArgs.args[i] === '--started-by') {
           startedBy = codexArgs.args[++i] as 'daemon' | 'terminal';
+        } else if (codexArgs.args[i] === '--resume') {
+          const maybeId = codexArgs.args[i + 1];
+          if (maybeId && !maybeId.startsWith('--')) {
+            resumeSessionId = maybeId;
+            i++;
+          }
+        } else if (codexArgs.args[i].startsWith('--resume=')) {
+          resumeSessionId = codexArgs.args[i].slice('--resume='.length);
         }
       }
       
       const {
         credentials
       } = await authAndSetupMachineIfNeeded();
-      await runCodex({credentials, startedBy, noSandbox: codexArgs.noSandbox});
+      await runCodex({credentials, startedBy, noSandbox: codexArgs.noSandbox, resumeSessionId});
       // Do not force exit here; allow instrumentation to show lingering handles
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
