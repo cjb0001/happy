@@ -105,6 +105,8 @@ import { extractNoSandboxFlag } from './utils/sandboxFlags'
       // Parse startedBy argument
       let startedBy: 'daemon' | 'terminal' | undefined = undefined;
       let resumeSessionId: string | undefined = undefined;
+      let cliPermissionMode: import('@/api/types').PermissionMode | undefined = undefined;
+      let cliModel: string | undefined = undefined;
       const codexArgs = extractNoSandboxFlag(args.slice(1));
       for (let i = 0; i < codexArgs.args.length; i++) {
         if (codexArgs.args[i] === '--started-by') {
@@ -117,13 +119,36 @@ import { extractNoSandboxFlag } from './utils/sandboxFlags'
           }
         } else if (codexArgs.args[i].startsWith('--resume=')) {
           resumeSessionId = codexArgs.args[i].slice('--resume='.length);
+        } else if (codexArgs.args[i] === '--permission-mode') {
+          const maybeMode = codexArgs.args[i + 1];
+          if (maybeMode && !maybeMode.startsWith('--')) {
+            cliPermissionMode = maybeMode as import('@/api/types').PermissionMode;
+            i++;
+          }
+        } else if (codexArgs.args[i].startsWith('--permission-mode=')) {
+          cliPermissionMode = codexArgs.args[i].slice('--permission-mode='.length) as import('@/api/types').PermissionMode;
+        } else if (codexArgs.args[i] === '--model') {
+          const maybeModel = codexArgs.args[i + 1];
+          if (maybeModel && !maybeModel.startsWith('--')) {
+            cliModel = maybeModel;
+            i++;
+          }
+        } else if (codexArgs.args[i].startsWith('--model=')) {
+          cliModel = codexArgs.args[i].slice('--model='.length);
         }
       }
       
       const {
         credentials
       } = await authAndSetupMachineIfNeeded();
-      await runCodex({credentials, startedBy, noSandbox: codexArgs.noSandbox, resumeSessionId});
+      await runCodex({
+        credentials,
+        startedBy,
+        noSandbox: codexArgs.noSandbox,
+        resumeSessionId,
+        cliPermissionMode,
+        cliModel
+      });
       // Do not force exit here; allow instrumentation to show lingering handles
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')

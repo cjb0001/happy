@@ -152,4 +152,60 @@ describe('CodexMcpClient sandbox integration', () => {
             }),
         );
     });
+
+    it('uses fallback permission ID when codex_call_id is missing', async () => {
+        const client = new CodexMcpClient(sandboxConfig);
+        const permissionHandler = {
+            handleToolCall: vi.fn().mockResolvedValue({ decision: 'approved' }),
+        } as any;
+        client.setPermissionHandler(permissionHandler);
+
+        await client.connect();
+
+        const setRequestHandlerMock = (client as any).client.setRequestHandler as ReturnType<typeof vi.fn>;
+        const requestHandler = setRequestHandlerMock.mock.calls[0][1];
+
+        await requestHandler({
+            params: {
+                codex_mcp_tool_call_id: 'mcp-tool-id-1',
+                codex_event_id: 'event-id-1',
+                codex_command: ['ls'],
+                codex_cwd: '/tmp',
+            },
+        });
+
+        expect(permissionHandler.handleToolCall).toHaveBeenCalledWith(
+            'mcp-tool-id-1',
+            'CodexBash',
+            expect.objectContaining({
+                command: ['ls'],
+                cwd: '/tmp',
+            }),
+        );
+    });
+
+    it('generates a UUID permission ID when all Codex IDs are missing', async () => {
+        const client = new CodexMcpClient(sandboxConfig);
+        const permissionHandler = {
+            handleToolCall: vi.fn().mockResolvedValue({ decision: 'approved' }),
+        } as any;
+        client.setPermissionHandler(permissionHandler);
+
+        await client.connect();
+
+        const setRequestHandlerMock = (client as any).client.setRequestHandler as ReturnType<typeof vi.fn>;
+        const requestHandler = setRequestHandlerMock.mock.calls[0][1];
+
+        await requestHandler({
+            params: {
+                codex_command: ['pwd'],
+                codex_cwd: '/tmp',
+            },
+        });
+
+        const toolCallId = permissionHandler.handleToolCall.mock.calls[0][0];
+        expect(typeof toolCallId).toBe('string');
+        expect(toolCallId).not.toBe('undefined');
+        expect(toolCallId.length).toBeGreaterThan(0);
+    });
 });
