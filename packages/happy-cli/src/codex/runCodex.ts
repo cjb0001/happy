@@ -69,6 +69,7 @@ export async function runCodex(opts: {
     credentials: Credentials;
     startedBy?: 'daemon' | 'terminal';
     noSandbox?: boolean;
+    resumeSessionId?: string;
 }): Promise<void> {
     // Use shared PermissionMode type for cross-agent compatibility
     type PermissionMode = import('@/api/types').PermissionMode;
@@ -404,6 +405,15 @@ export async function runCodex(opts: {
             return null;
         }
     }
+
+    const initialResumeFile = findCodexResumeFile(opts.resumeSessionId ?? null);
+    if (opts.resumeSessionId) {
+        if (initialResumeFile) {
+            logger.debug(`[Codex] Using initial resume from CLI --resume ${opts.resumeSessionId}: ${initialResumeFile}`);
+        } else {
+            logger.debug(`[Codex] No resume file found for CLI --resume ${opts.resumeSessionId}`);
+        }
+    }
     permissionHandler = new CodexPermissionHandler(session);
     const reasoningProcessor = new ReasoningProcessor((message) => {
         const envelopes = mapCodexProcessorMessageToSessionEnvelopes(message, { currentTurnId });
@@ -542,7 +552,7 @@ export async function runCodex(opts: {
         let currentModeHash: string | null = null;
         let pending: { message: string; mode: EnhancedMode; isolate: boolean; hash: string } | null = null;
         // If we restart (e.g., mode change), use this to carry a resume file
-        let nextExperimentalResume: string | null = null;
+        let nextExperimentalResume: string | null = initialResumeFile;
 
         while (!shouldExit) {
             logActiveHandles('loop-top');
