@@ -79,6 +79,7 @@ class Sync {
     private sessionMessageQueue = new Map<string, NormalizedMessage[]>();
     private sessionQueueProcessing = new Set<string>();
     private sessionMessageLocks = new Map<string, AsyncLock>();
+    private messageRecoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
     private sessionDataKeys = new Map<string, Uint8Array>(); // Store session data encryption keys internally
     private machineDataKeys = new Map<string, Uint8Array>(); // Store machine data encryption keys internally
     private artifactDataKeys = new Map<string, Uint8Array>(); // Store artifact data encryption keys internally
@@ -257,6 +258,19 @@ class Sync {
             this.messagesSync.set(sessionId, sync);
         }
         return sync;
+    }
+
+    private scheduleMessageRecovery(sessionId: string, delayMs = 500) {
+        const existing = this.messageRecoveryTimers.get(sessionId);
+        if (existing) {
+            clearTimeout(existing);
+        }
+        const timer = setTimeout(() => {
+            this.messageRecoveryTimers.delete(sessionId);
+            this.sessionsSync.invalidate();
+            this.getMessagesSync(sessionId).invalidate();
+        }, delayMs);
+        this.messageRecoveryTimers.set(sessionId, timer);
     }
 
     private getSendSync(sessionId: string): InvalidateSync {
@@ -1635,8 +1649,9 @@ class Sync {
         await lock.inLock(async () => {
             const encryption = this.encryption.getSessionEncryption(sessionId);
             if (!encryption) {
-                log.log(`💬 fetchMessages: Session encryption not ready for ${sessionId}, will retry`);
-                throw new Error(`Session encryption not ready for ${sessionId}`);
+                log.log(`💬 fetchMessages: Session encryption not ready for ${sessionId}, scheduling recovery`);
+                this.scheduleMessageRecovery(sessionId);
+                return;
             }
 
             const lastSeq = this.sessionLastSeq.get(sessionId) ?? 0;
@@ -1901,8 +1916,8 @@ class Sync {
                 }
                 encryption = this.encryption.getSessionEncryption(updateData.body.sid);
                 if (!encryption) {
-                    console.error(`[Sync] Session encryption still missing for ${updateData.body.sid} after refresh, triggering fetchMessages`);
-                    this.getMessagesSync(updateData.body.sid).invalidate();
+                    console.error(`[Sync] Session encryption still missing for ${updateData.body.sid} after refresh, scheduling recovery`);
+                    this.scheduleMessageRecovery(updateData.body.sid);
                     return;
                 }
             }
@@ -2015,6 +2030,11 @@ class Sync {
             this.sessionMessageLocks.delete(sessionId);
             this.sessionMessageQueue.delete(sessionId);
             this.sessionQueueProcessing.delete(sessionId);
+            const recoveryTimer = this.messageRecoveryTimers.get(sessionId);
+            if (recoveryTimer) {
+                clearTimeout(recoveryTimer);
+                this.messageRecoveryTimers.delete(sessionId);
+            }
 
             log.log(`🗑️ Session ${sessionId} deleted from local storage`);
         } else if (updateData.body.t === 'update-session') {
