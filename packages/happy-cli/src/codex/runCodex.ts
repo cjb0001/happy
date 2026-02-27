@@ -32,6 +32,7 @@ import { connectionState } from '@/utils/serverConnectionErrors';
 import { setupOfflineReconnection } from '@/utils/setupOfflineReconnection';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { resolveCodexExecutionPolicy } from './executionPolicy';
+import { resolveModelForMessage, resolvePermissionModeForMessage } from './messageOverrides';
 import { mapCodexMcpMessageToSessionEnvelopes, mapCodexProcessorMessageToSessionEnvelopes } from './utils/sessionProtocolMapper';
 
 type ReadyEventOptions = {
@@ -70,6 +71,8 @@ export async function runCodex(opts: {
     startedBy?: 'daemon' | 'terminal';
     noSandbox?: boolean;
     resumeSessionId?: string;
+    cliPermissionMode?: import('@/api/types').PermissionMode;
+    cliModel?: string;
 }): Promise<void> {
     // Use shared PermissionMode type for cross-agent compatibility
     type PermissionMode = import('@/api/types').PermissionMode;
@@ -164,16 +167,25 @@ export async function runCodex(opts: {
 
     // Track current overrides to apply per message
     // Use shared PermissionMode type from api/types for cross-agent compatibility
-    let currentPermissionMode: import('@/api/types').PermissionMode | undefined = undefined;
-    let currentModel: string | undefined = undefined;
+    let currentPermissionMode: import('@/api/types').PermissionMode | undefined = opts.cliPermissionMode;
+    let currentModel: string | undefined = opts.cliModel;
 
     session.onUserMessage((message) => {
         // Resolve permission mode (accept all modes, will be mapped in switch statement)
         let messagePermissionMode = currentPermissionMode;
-        if (message.meta?.permissionMode) {
-            messagePermissionMode = message.meta.permissionMode as import('@/api/types').PermissionMode;
+        if (message.meta?.permissionMode !== undefined) {
+            const incomingPermissionMode = message.meta.permissionMode as import('@/api/types').PermissionMode;
+            messagePermissionMode = resolvePermissionModeForMessage({
+                currentPermissionMode,
+                incomingPermissionMode,
+                cliPermissionMode: opts.cliPermissionMode,
+            });
+            if (incomingPermissionMode === 'default' && opts.cliPermissionMode) {
+                logger.debug('[Codex] Ignoring incoming default permission mode because CLI override is active');
+            } else {
+                logger.debug(`[Codex] Permission mode updated from user message to: ${messagePermissionMode}`);
+            }
             currentPermissionMode = messagePermissionMode;
-            logger.debug(`[Codex] Permission mode updated from user message to: ${currentPermissionMode}`);
         } else {
             logger.debug(`[Codex] User message received with no permission mode override, using current: ${currentPermissionMode ?? 'default (effective)'}`);
         }
@@ -181,7 +193,15 @@ export async function runCodex(opts: {
         // Resolve model; explicit null resets to default (undefined)
         let messageModel = currentModel;
         if (message.meta?.hasOwnProperty('model')) {
-            messageModel = message.meta.model || undefined;
+            messageModel = resolveModelForMessage({
+                currentModel,
+                incomingModel: message.meta.model,
+                hasIncomingModelField: true,
+                cliModel: opts.cliModel,
+            });
+            if (!message.meta.model && opts.cliModel) {
+                logger.debug('[Codex] Ignoring incoming null model because CLI model override is active');
+            }
             currentModel = messageModel;
             logger.debug(`[Codex] Model updated from user message: ${messageModel || 'reset to default'}`);
         } else {
